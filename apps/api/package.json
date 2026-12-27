@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
+    "db:init": "node src/data/createTables.js",
     "db:reset": "node src/data/resetDb.js"
   },
   "keywords": [],

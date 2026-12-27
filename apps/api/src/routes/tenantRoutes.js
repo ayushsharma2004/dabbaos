@@ -1,0 +1,29 @@
+import express from "express";
+import {
+  handleRegisterKitchen,
+  handleAddStaff,
+  handleGetTenants,
+  handleGetTenantBySlug,
+  handleUpdateMealTimings,
+  handleCloseKitchen,
+} from "../controllers/tenantController.js";
+import { protect, allowRoles } from "../middlewares/authMiddleware.js";
+
+const router = express.Router();
+
+// Public routes
+router.post("/register", handleRegisterKitchen);
+router.get("/", handleGetTenants);
+router.get("/:slug", handleGetTenantBySlug);
+
+// Kitchen Admin only
+router.post("/staff", protect, allowRoles("KITCHEN_ADMIN"), handleAddStaff);
+router.patch(
+  "/meal-timings",
+  protect,
+  allowRoles("KITCHEN_ADMIN"),
+  handleUpdateMealTimings,
+);
+router.post("/close", protect, allowRoles("KITCHEN_ADMIN"), handleCloseKitchen);
+
+export default router;

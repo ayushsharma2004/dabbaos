@@ -5,6 +5,11 @@ import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
 import pool from "./config/db.js";
 import errorHandler from "./middlewares/errorHandler.js";
+import tenantRoutes from "./routes/tenantRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
+import planRoutes from "./routes/planRoutes.js";
+import menuRoutes from "./routes/menuRoutes.js";
+import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 
 dotenv.config();
 
@@ -17,10 +22,17 @@ app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:3000",
     credentials: true,
-  })
+  }),
 );
 app.use(cookieParser());
 app.use(express.json());
+
+// Routes
+app.use("/api/tenants", tenantRoutes);
+app.use("/api/auth", authRoutes);
+app.use("/api/plans", planRoutes);
+app.use("/api/menu", menuRoutes);
+app.use("/api/subscriptions", subscriptionRoutes);
 
 // 1. Test Express server only
 app.get("/health", (_req, res) => {
@@ -35,7 +47,7 @@ app.get("/health", (_req, res) => {
 app.get("/test-db", async (_req, res, next) => {
   try {
     const result = await pool.query(
-      "SELECT current_database() AS db, NOW() AS server_time, gen_random_uuid() AS sample_uuid"
+      "SELECT current_database() AS db, NOW() AS server_time, gen_random_uuid() AS sample_uuid",
     );
     res.status(200).json({
       success: true,
@@ -52,4 +64,4 @@ app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`DabbaOS API running at http://localhost:${PORT}`);
-}); 
+});
