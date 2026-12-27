@@ -126,9 +126,52 @@ async function createTables() {
       );
     `);
 
-    console.log(
-      "Tables ready: tenants, users, plans, menu_items, subscriptions, wallet_transactions",
-    );
+    // 7. Pre-Cutoff Meal Overrides (customer skips or adds a delivery note for a specific date)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS meal_overrides (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        subscription_id UUID NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        service_date DATE NOT NULL,
+        is_skipped BOOLEAN NOT NULL DEFAULT TRUE,
+        extra_note TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (subscription_id, service_date)
+      );
+    `);
+
+    // 8. Daily Orders (locked for cooking, delivery, and Earned-Per-Delivery payouts)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS daily_orders (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        subscription_id UUID NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+        customer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plan_id UUID NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+        runner_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        service_date DATE NOT NULL,
+        meal_slot TEXT NOT NULL CHECK (meal_slot IN ('MORNING', 'AFTERNOON', 'EVENING', 'NIGHT')),
+        status TEXT NOT NULL DEFAULT 'LOCKED' CHECK (status IN (
+          'LOCKED',
+          'SKIPPED',
+          'DELIVERED',
+          'RAIN_CANCELLED',
+          'DISPUTED'
+        )),
+        dietary_pref TEXT NOT NULL CHECK (dietary_pref IN ('VEG', 'JAIN', 'NO_ONION_GARLIC')),
+        delivery_address TEXT NOT NULL,
+        extra_note TEXT,
+        unit_price_paise INT NOT NULL CHECK (unit_price_paise >= 0),
+        payout_status TEXT NOT NULL DEFAULT 'UNPAID' CHECK (payout_status IN ('UNPAID', 'PAID', 'REFUNDED')),
+        delivered_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (subscription_id, service_date)
+      );
+    `);
+
+    console.log("Tables ready: Pre-Cutoff Meal Overrides and Daily Orders");
   } catch (error) {
     console.error("Error creating tables:", error.message);
     process.exit(1);
