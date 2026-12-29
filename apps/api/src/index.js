@@ -10,6 +10,8 @@ import authRoutes from "./routes/authRoutes.js";
 import planRoutes from "./routes/planRoutes.js";
 import menuRoutes from "./routes/menuRoutes.js";
 import subscriptionRoutes from "./routes/subscriptionRoutes.js";
+import overrideRoutes from "./routes/overrideRoutes.js";
+import orderRoutes from "./routes/orderRoutes.js";
 
 dotenv.config();
 
@@ -33,6 +35,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/plans", planRoutes);
 app.use("/api/menu", menuRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);
+app.use("/api/overrides", overrideRoutes);
+app.use("/api/orders", orderRoutes);
 
 // 1. Test Express server only
 app.get("/health", (_req, res) => {
