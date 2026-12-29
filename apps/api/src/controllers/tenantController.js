@@ -8,6 +8,7 @@ import {
 } from "../models/tenantModel.js";
 import { createUser } from "../models/userModel.js";
 import { setAuthCookie } from "./authController.js";
+import { getTodayIST } from "../utils/cutoff.js";
 
 const VALID_SLOTS = ["MORNING", "AFTERNOON", "EVENING", "NIGHT"];
 
@@ -73,6 +74,7 @@ function buildMealTimings(deliveryTimes) {
   }
   return { data: mealTimings };
 }
+
 const updateMealTimingsSchema = z.object({
   delivery_times: z
     .array(
@@ -85,6 +87,16 @@ const updateMealTimingsSchema = z.object({
     )
     .min(1, "Keep at least 1 meal timing")
     .max(4, "A kitchen can offer at most 4 meal timings"),
+});
+
+const declareHolidaySchema = z.object({
+  holiday_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "holiday_date must be in YYYY-MM-DD format"),
+  meal_slot: z
+    .enum(["ALL", "MORNING", "AFTERNOON", "EVENING", "NIGHT"])
+    .default("ALL"),
+  reason: z.string().trim().min(2, "Provide a short reason").max(150),
 });
 
 async function generateUniqueSlug(name) {
@@ -442,5 +454,131 @@ export async function handleCloseKitchen(req, res, next) {
     next(error);
   } finally {
     client.release();
+  }
+}
+
+// Kitchen Admin declares a planned holiday in advance
+export async function handleDeclareHoliday(req, res, next) {
+  const parsed = declareHolidaySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: parsed.error.issues[0].message,
+    });
+  }
+
+  const { holiday_date, meal_slot, reason } = parsed.data;
+  const tenantId = req.user.tenant_id;
+
+  if (holiday_date < getTodayIST()) {
+    return res.status(400).json({
+      success: false,
+      message: "Cannot declare a holiday for a past date",
+    });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // 1. Block if orders are already locked for that date/slot (use Rain Holiday instead)
+    const lockedCheck = await client.query(
+      `SELECT COUNT(*)::int AS count
+       FROM daily_orders
+       WHERE tenant_id = $1
+         AND service_date = $2::date
+         AND ($3 = 'ALL' OR meal_slot = $3)
+         AND status IN ('LOCKED', 'DELIVERED')`,
+      [tenantId, holiday_date, meal_slot],
+    );
+
+    if (lockedCheck.rows[0].count > 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        message:
+          "Orders are already locked or delivered for this date/slot. Use POST /api/orders/rain-holiday instead to cancel and refund.",
+      });
+    }
+
+    // 2. Prevent overlapping ALL + specific slot holidays on the same date
+    const overlapCheck = await client.query(
+      `SELECT meal_slot FROM kitchen_holidays
+       WHERE tenant_id = $1
+         AND holiday_date = $2::date
+         AND (meal_slot = 'ALL' OR $3 = 'ALL' OR meal_slot = $3)`,
+      [tenantId, holiday_date, meal_slot],
+    );
+
+    if (overlapCheck.rows.length > 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        message: `A holiday is already declared on ${holiday_date} for slot: ${overlapCheck.rows[0].meal_slot}`,
+      });
+    }
+
+    // 3. Save the planned holiday
+    const holidayResult = await client.query(
+      `INSERT INTO kitchen_holidays (tenant_id, holiday_date, meal_slot, reason)
+       VALUES ($1, $2::date, $3, $4)
+       RETURNING id, tenant_id, holiday_date::text AS holiday_date, meal_slot, reason, created_at`,
+      [tenantId, holiday_date, meal_slot, reason],
+    );
+
+    // 4. Push expires_at forward by +1 day for all affected ACTIVE subscriptions
+    const extended = await client.query(
+      `UPDATE subscriptions
+       SET expires_at = expires_at + 1
+       WHERE tenant_id = $1
+         AND status = 'ACTIVE'
+         AND start_date <= $2::date
+         AND expires_at >= $2::date
+         AND ($3 = 'ALL' OR meal_slot = $3)
+       RETURNING id`,
+      [tenantId, holiday_date, meal_slot],
+    );
+
+    await client.query("COMMIT");
+
+    res.status(201).json({
+      success: true,
+      message: `Holiday declared for ${holiday_date} (${meal_slot}). Extended expiry by +1 day for ${extended.rows.length} active subscription(s).`,
+      data: {
+        holiday: holidayResult.rows[0],
+        extended_subscriptions_count: extended.rows.length,
+      },
+    });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    next(error);
+  } finally {
+    client.release();
+  }
+}
+
+// Public: customers & staff view a kitchen's upcoming planned holidays
+export async function handleGetKitchenHolidays(req, res, next) {
+  try {
+    const result = await pool.query(
+      `SELECT id, holiday_date::text AS holiday_date, meal_slot, reason, created_at
+       FROM kitchen_holidays
+       WHERE tenant_id = $1 AND holiday_date >= $2::date
+       ORDER BY holiday_date ASC, meal_slot ASC`,
+      [req.params.tenantId, getTodayIST()],
+    );
+
+    res.status(200).json({
+      success: true,
+      count: result.rows.length,
+      data: result.rows,
+    });
+  } catch (error) {
+    if (error.code === "22P02") {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid kitchen ID format" });
+    }
+    next(error);
   }
 }

@@ -171,7 +171,22 @@ async function createTables() {
       );
     `);
 
-    console.log("Tables ready: Pre-Cutoff Meal Overrides and Daily Orders");
+    // 9. Planned Kitchen Holidays (declared in advance before orders lock)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS kitchen_holidays (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        holiday_date DATE NOT NULL,
+        meal_slot TEXT NOT NULL DEFAULT 'ALL' CHECK (
+          meal_slot IN ('ALL', 'MORNING', 'AFTERNOON', 'EVENING', 'NIGHT')
+        ),
+        reason TEXT NOT NULL DEFAULT 'Kitchen closed',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (tenant_id, holiday_date, meal_slot)
+      );
+    `);
+
+    console.log("Tables ready: Kitchen Holidays");
   } catch (error) {
     console.error("Error creating tables:", error.message);
     process.exit(1);
